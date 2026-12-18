@@ -31,12 +31,12 @@ public class UnlockPlanTests
     [Fact]
     public void DegradedListSmall()
     {
-        // 当前全量数据零降级（2904 烤耗子 InCodex=False 非条目）；门槛 ≤2（spec §8a-2）
+        // 全量数据零降级
         var b = GameBuilder();
         if (b == null) return;
         var json = JsonDocument.Parse(b.BuildJson());
         var degraded = json.RootElement.GetProperty("degraded");
-        Assert.True(degraded.GetArrayLength() <= 2, $"降级 {degraded.GetArrayLength()} 条超门槛: {string.Join(",", degraded.EnumerateArray().Select(e => e.GetString()))}");
+        Assert.True(degraded.GetArrayLength() == 0, $"降级 {degraded.GetArrayLength()} 条: {string.Join(",", degraded.EnumerateArray().Select(e => e.GetString()))}");
     }
 
     [Fact]
@@ -55,22 +55,27 @@ public class UnlockPlanTests
     [Fact]
     public void CategoryCountsMatchAnchors()
     {
-        // plans 各分类键数 == 条目锚点总数（525/191/38/23/164/111/24）
-        var b = GameBuilder();
-        if (b == null) return;
-        var json = JsonDocument.Parse(b.BuildJson());
+        // plans + degraded 各分类键数 == 所载表的真实锚点总数（1..9 全分类）
+        var dir = TableSourceTests.GameTablesDir();
+        if (dir == null) return;
+        var src = new JsonTableSource(dir);
+        var json = JsonDocument.Parse(new UnlockPlanBuilder(src).BuildJson());
         var plans = json.RootElement.GetProperty("plans");
+        var degraded = json.RootElement.GetProperty("degraded").EnumerateArray().Select(e => e.GetString()).ToList();
         int Count(int cat)
         {
             var prefix = cat + ":";
-            return plans.EnumerateObject().Count(p => p.Name.StartsWith(prefix));
+            return plans.EnumerateObject().Count(p => p.Name.StartsWith(prefix))
+                + degraded.Count(k => k != null && k.StartsWith(prefix));
         }
-        Assert.Equal(525, Count(2));  // 菜肴=全部配方
-        Assert.Equal(191, Count(1) + json.RootElement.GetProperty("degraded").GetArrayLength()); // 食物含降级
-        Assert.Equal(38, Count(3));
-        Assert.Equal(23, Count(4));
-        Assert.Equal(164, Count(5));
-        Assert.Equal(111, Count(6));
-        Assert.Equal(24, Count(7));
+        Assert.Equal(src.Rows<ItemRow>().Count(i => i.Category == 1 && i.InCodex), Count(1));
+        Assert.Equal(src.Rows<RecipeRow>().Count, Count(2));
+        Assert.Equal(src.Rows<PlantRow>().Count(p => p.InCodex), Count(3));
+        Assert.Equal(src.Rows<ItemRow>().Count(i => i.PreyRarity > 0 && i.InCodex), Count(4));
+        Assert.Equal(src.Rows<ProductionRow>().Count(p => p.InCodex), Count(5));
+        Assert.Equal(src.Rows<FurnitureRow>().Count(f => f.InCodex), Count(6));
+        Assert.Equal(src.Rows<RenoRow>().Count, Count(7));
+        Assert.Equal(src.Rows<ItemRow>().Count(i => i.Category == 23 && i.InCodex), Count(8));
+        Assert.Equal(src.Rows<BartendRecipeRow>().Count, Count(9));
     }
 }

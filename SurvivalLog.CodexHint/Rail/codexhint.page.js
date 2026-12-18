@@ -40,8 +40,36 @@
       'color:var(--text-dim,#b8a89a);margin-bottom:4px;}' +
       '.codexhint-tag{flex:none;font-size:10px;padding:1px 5px;border-radius:3px;margin-top:3px;' +
       'border:1px solid var(--border-color,#6a5a4a);color:var(--warm-gold,#f0b034);opacity:.9;}' +
-      '.codexhint-degraded{font-size:12px;color:var(--text-muted,#8a7a6a);line-height:1.7;}';
+      '.codexhint-degraded{font-size:12px;color:var(--text-muted,#8a7a6a);line-height:1.7;}' +
+      '.detail-content.codexhint-scroll{justify-content:flex-start;}';
     doc.head.appendChild(st);
+  }
+
+  function clearPanel(doc) {
+    var old = doc.querySelector('.codexhint-panel');
+    if (old && old.parentNode) old.parentNode.removeChild(old);
+    var dc = doc.querySelector('.detail-content');
+    if (dc) dc.classList.remove('codexhint-scroll');
+  }
+
+  function bindClickClear(doc) {
+    if (doc.__codexhintBound) return;
+    var root = doc.querySelector('.codex-root');
+    if (!root) return;
+    doc.__codexhintBound = true;
+    root.addEventListener('click', function (e) {
+      try {
+        var t = e.target;
+        if (!t || !t.closest) return;
+        var entry = t.closest('.entry');
+        var tab = t.closest('.tab-item');
+        if ((entry && !entry.classList.contains('selected')) || (tab && !tab.classList.contains('active'))) {
+          clearPanel(doc);
+          CH.sel = null;
+          CH.lastKey = null;
+        }
+      } catch (err) { fail(err); }
+    }, true);
   }
 
   function buildPanel(doc, steps) {
@@ -67,27 +95,34 @@
 
   var loggedNoDoc = false;
   function render() {
-    if (CH.stopped || !CH.sel) return;
+    if (CH.stopped) return;
     var doc = codexDoc();
     if (!doc) {
       if (!loggedNoDoc && CH.sel) { console.log('[CodexHint] render: 未找到 codex iframe（图鉴未打开属正常）'); loggedNoDoc = true; }
       return;
     }
+    bindClickClear(doc);
+    if (!CH.sel) return;
     var lockedName = doc.querySelector('.detail-name.locked');
     var hint = doc.querySelector('.detail-locked-hint');
     var old = doc.querySelector('.codexhint-panel');
     // 解锁态或官方锁定结构不在场：清旧面板即可（同帧解锁翻转自清）
     if (!lockedName || !hint) {
-      if (old && old.parentNode) old.parentNode.removeChild(old);
+      clearPanel(doc);
       CH.lastKey = null;
       return;
     }
     var key = CH.sel.cat + ':' + CH.sel.sid;
     if (old && CH.lastKey === key) return; // 已渲染同条目
-    if (old && old.parentNode) old.parentNode.removeChild(old);
+    clearPanel(doc);
     ensureStyle(doc);
     var steps = CH.data && CH.data.plans ? CH.data.plans[key] : null;
-    if (!steps || !steps.length) return; // 无方案=不渲染（降级条目保持官方原样，不硬凑占位行）
+    if (!steps || !steps.length) {
+      CH.lastKey = null;
+      return; // 无方案=不渲染（降级条目保持官方原样，不硬凑占位行）
+    }
+    var dc = doc.querySelector('.detail-content');
+    if (dc) { dc.classList.add('codexhint-scroll'); dc.scrollTop = 0; }
     hint.parentNode.insertBefore(buildPanel(doc, steps), hint.nextSibling);
     CH.lastKey = key;
     console.log('[CodexHint] render: ' + key + ' 面板已插入');

@@ -23,6 +23,21 @@ internal static class CodexRail
     private static bool _consoleHooked;
     private static readonly HashSet<string> _consoleSeen = new();
 
+    /// <summary>0.05s 轮询选中态：确保点击未解锁条目立即推送，不干等 1s 周期。</summary>
+    public static void TickSelection()
+    {
+        try
+        {
+            if (!CodexData.IsBuilt || !_alive || !_planPushed) return;
+            var web = GetWebView();
+            if (web != null) PushSelectionIfChanged(web);
+        }
+        catch (Exception e)
+        {
+            WarnOnce("selTick", "sel tick: " + e.Message);
+        }
+    }
+
     /// <summary>Ticker 每秒调；plan 就绪后开始工作。</summary>
     public static void Tick()
     {
@@ -95,9 +110,23 @@ internal static class CodexRail
     private static void PushSelectionIfChanged(Vuplex.WebView.IWebView web)
     {
         var sel = ReadCodexSelection();
-        if (sel == null) { WarnOnce("selNull", "选中态读取为 null（State_Web_Codex 不可得，面板不会渲染）"); return; }
+        if (sel == null)
+        {
+            if (_lastSel != "") _lastSel = "";
+            WarnOnce("selNull", "选中态读取为 null（State_Web_Codex 不可得，面板不会渲染）");
+            return;
+        }
+        if (sel.Value.cat <= 0 || sel.Value.sid <= 0)
+        {
+            if (_lastSel != "")
+            {
+                _lastSel = "";
+                Exec(web, "window.__CODEXHINT__.setSelection(0,0)");
+            }
+            return;
+        }
         var key = sel.Value.cat + ":" + sel.Value.sid;
-        if (key == _lastSel || key.EndsWith(":0")) return; // 0=未选中
+        if (key == _lastSel) return;
         _lastSel = key;
         if (!_selLogged)
         {
@@ -108,7 +137,7 @@ internal static class CodexRail
     }
 
     /// <summary>游戏 Redux 选中态（RailCommands.cs 同款：Il2CppType.From + TryCast）。
-    /// CurrentTab 是 UI 侧 0 基 tab 索引（WebBind "_TabMsg/currentTab"），+1 → CodexCategory 1-7。</summary>
+    /// 直接读 TabList[CurrentTab].CategoryId（防空页签隐藏导致页签索引前移错位）；Mod 页签与已解锁条目返回 (0,0)。</summary>
     private static (int cat, int sid)? ReadCodexSelection()
     {
         try
@@ -119,8 +148,30 @@ internal static class CodexRail
             if (rus == null) return null;
             var state = rus.GetStateByUI(Il2CppType.From(typeof(GameCore.HotUpdate.ReduxUI.WebUI_Codex)));
             var codex = state?.TryCast<GameCore.HotUpdate.ReduxUI.State_Web_Codex>();
-            if (codex == null) return null;
-            return (codex.CurrentTab.Value + 1, codex.SelectedSourceId.Value);
+            if (codex == null || codex.CurrentTab == null || codex.SelectedSourceId == null) return null;
+            var tabIdx = codex.CurrentTab.Value;
+            var sid = codex.SelectedSourceId.Value;
+            var entries = codex.EntryList;
+            if (sid > 0 && entries != null)
+            {
+                for (var i = 0; i < entries.Count; i++)
+                {
+                    var e = entries[i];
+                    if (e != null && e.SourceId != null && e.SourceId.Value == sid)
+                    {
+                        if (e.IsUnlocked != null && e.IsUnlocked.Value) return (0, 0);
+                        break;
+                    }
+                }
+            }
+            var tabs = codex.TabList;
+            if (tabs != null && tabIdx >= 0 && tabIdx < tabs.Count)
+            {
+                var tab = tabs[tabIdx];
+                if (tab != null && tab.IsMod != null && tab.IsMod.Value) return (0, 0);
+                if (tab != null && tab.CategoryId > 0) return (tab.CategoryId, sid);
+            }
+            return (tabIdx + 1, sid);
         }
         catch (Exception e) { WarnOnce("selRead", "选中态读取异常: " + e.Message); return null; }
     }

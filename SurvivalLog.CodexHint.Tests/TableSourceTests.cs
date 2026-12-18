@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using SurvivalLog.CodexHint.Derive.Model;
 using Xunit;
 
@@ -25,8 +26,12 @@ public class TableSourceTests : IDisposable
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         while (dir != null && dir.Name != "survivallog-mods") dir = dir.Parent;
         if (dir == null) return null;
-        var t = Path.Combine(dir.FullName, "gamekb", "2026-11-12_26615062", "tables");
-        return Directory.Exists(t) ? t : null;
+        var kb = Path.Combine(dir.FullName, "gamekb");
+        if (!Directory.Exists(kb)) return null;
+        return Directory.GetDirectories(kb)
+            .OrderByDescending(Path.GetFileName)
+            .Select(d => Path.Combine(d, "tables"))
+            .FirstOrDefault(Directory.Exists);
     }
 
     private void WriteMini(string table, string rowsJson)

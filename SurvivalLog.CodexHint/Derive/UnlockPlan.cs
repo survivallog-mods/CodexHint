@@ -45,6 +45,12 @@ public sealed class UnlockPlanBuilder
         // 7 装修：RenovationStyle 存在即条目
         foreach (var r in _src.Rows<RenoRow>())
             Add(plans, degraded, 7, r.ID, RenovationDeriver.Derive(r.ID, _src, _itemSrc));
+        // 8 饲料：Item.Category==23 && InCodex
+        foreach (var i in _src.Rows<ItemRow>().Where(i => i.Category == 23 && i.InCodex))
+            Add(plans, degraded, 8, i.ID, FeedDeriver.Derive(i.ID, _src, _itemSrc));
+        // 9 调酒：BartendRecipe 存在即条目
+        foreach (var r in _src.Rows<BartendRecipeRow>())
+            Add(plans, degraded, 9, r.ID, BartendDeriver.Derive(r.ID, _src, _itemSrc));
 
         return JsonSerializer.Serialize(new { plans, degraded },
             new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
@@ -64,9 +70,10 @@ public sealed class UnlockPlanBuilder
     {
         var order = new Dictionary<string, int>
         {
-            { "制造", 0 }, { "交易", 0 }, { "直出", 0 }, { "烹饪", 0 },
-            { "种植", 1 }, { "陷阱", 1 }, { "事件", 1 }, { "遭遇", 1 }, { "援助", 1 },
-            { "包裹", 2 }, { "联系人", 2 }, { "拾取", 2 },
+            { "制造", 0 }, { "交易", 0 }, { "商店", 0 }, { "兑换", 0 }, { "直出", 0 }, { "烹饪", 0 },
+            { "研磨", 0 }, { "调酒", 0 }, { "酿酒", 0 }, { "升级", 0 }, { "切分", 0 }, { "交互", 0 }, { "堆肥", 0 }, { "DLC", 0 },
+            { "种植", 1 }, { "养殖", 1 }, { "宠物", 1 }, { "转化", 1 }, { "陷阱", 1 }, { "事件", 1 }, { "遭遇", 1 }, { "援助", 1 },
+            { "搜刮", 2 }, { "包裹", 2 }, { "联系人", 2 }, { "拾取", 2 },
         };
         var byTag = new Dictionary<string, List<UnlockStep>>();
         foreach (var s in steps)

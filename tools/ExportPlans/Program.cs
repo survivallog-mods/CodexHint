@@ -8,9 +8,21 @@ using SurvivalLog.CodexHint.Derive.Model;
 
 // 用法：ExportPlans <gamekb tables 目录> [输出目录]
 // 产物：plans-export.json（全量）+ plans-review.md（分类统计与样例，供文案审阅）
-var tables = args.Length > 0 ? args[0]
-    : Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "gamekb", "2026-11-12_26615062", "tables"));
+var tables = args.Length > 0 ? args[0] : FindLatestTablesDir();
 var outDir = args.Length > 1 ? args[1] : AppContext.BaseDirectory;
+
+static string FindLatestTablesDir()
+{
+    var dir = new DirectoryInfo(AppContext.BaseDirectory);
+    while (dir != null && dir.Name != "survivallog-mods") dir = dir.Parent;
+    if (dir == null) return "";
+    var kb = Path.Combine(dir.FullName, "gamekb");
+    if (!Directory.Exists(kb)) return "";
+    return Directory.GetDirectories(kb)
+        .OrderByDescending(Path.GetFileName)
+        .Select(d => Path.Combine(d, "tables"))
+        .FirstOrDefault(Directory.Exists) ?? "";
+}
 
 var src = new JsonTableSource(tables);
 var json = new UnlockPlanBuilder(src).BuildJson();
@@ -20,7 +32,8 @@ var doc = JsonDocument.Parse(json);
 var plans = doc.RootElement.GetProperty("plans");
 var catNames = new Dictionary<int, string> {
     {1,"食物（吃到）"},{2,"菜肴（做出）"},{3,"植物（收获）"},{4,"猎物（捕获/遭遇）"},
-    {5,"制造（做出）"},{6,"家具（获得并放置）"},{7,"装修（获得）"} };
+    {5,"制造（做出）"},{6,"家具（获得并放置）"},{7,"装修（获得）"},
+    {8,"饲料（研磨）"},{9,"调酒（调制）"} };
 
 var lines = new List<string> { "# 解锁方案全量导出（文案审阅）", "" };
 lines.Add($"条目：{plans.EnumerateObject().Count()} 有方案 / {doc.RootElement.GetProperty("degraded").GetArrayLength()} 降级");

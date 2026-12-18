@@ -12,10 +12,10 @@ public sealed class UnlockStep
     public string Text { get; }
 }
 
-/// <summary>物品 → 获取途径反查索引（十层：烹饪/制造/商店/交易点/地图拾取/包裹/种植/事件/陷阱/援助）。
+/// <summary>物品 → 获取途径反查索引（十七层：烹饪/制造/商店/交易点/地图拾取/包裹/种植/事件/陷阱/援助/酿酒/调酒/切分/养殖/兑换/交互/DLC）。
 /// 文案纪律（plans-copy-review.md）：名称含「测试」的来源不输出；拾取点位必须解析出中文地图名
 /// （解析不到整行丢弃）、同地图去重分行；术语对齐游戏内叫法（交易点/有几率刷新/随机事件）。</summary>
-public sealed class ItemSourceIndex
+public sealed partial class ItemSourceIndex
 {
     private readonly Dictionary<int, List<UnlockStep>> _map = new();
     private readonly Dictionary<int, string> _itemNames = new();
@@ -32,7 +32,6 @@ public sealed class ItemSourceIndex
     {
         foreach (var it in src.Rows<ItemRow>()) _itemNames[it.ID] = it.Name;
         foreach (var n in _itemNames.Values) _itemNameSet.Add(n);
-        MapNames.Init(src);
         InitShelfLocations(src);
 
         AddCooking(src);
@@ -46,6 +45,18 @@ public sealed class ItemSourceIndex
         AddEventRewards(src);
         AddTraps(src);
         AddAidCommissions(src);
+        AddBrewing(src);
+        AddBartending(src);
+        AddCutProducts(src);
+        AddHusbandry(src);
+        AddLogisticsShop(src);
+        AddFurnitureActions(src);
+        AddDlcItems(src);
+        AddPlantPestDrops(src);
+        AddPetSources(src);
+        AddRotProducts(src);
+        AddCompostProducts(src);
+        AddFurnitureLootContainers(src);
     }
 
     public IReadOnlyList<UnlockStep> this[int itemId]
@@ -230,20 +241,46 @@ public sealed class ItemSourceIndex
 
     private void AddGroundLoot(ITableSource src)
     {
+        var maps = new MapNameIndex(src);
         var groups = new Dictionary<int, List<int>>();
         foreach (var g in src.Rows<RandomGroupRow>()) groups[g.ID] = g.ItemIds;
+        var groundLoots = new Dictionary<int, int>();
+        foreach (var gl in src.Rows<GroundLootRow>())
+            if (gl.ID > 0 && gl.RandomGroupId > 0) groundLoots[gl.ID] = gl.RandomGroupId;
         var seenMaps = new Dictionary<int, HashSet<string>>(); // itemId → 已收录地图名（去重分行）
 
         foreach (var gl in src.Rows<GroundLootRow>())
         {
-            var mapName = MapNames.Resolve(gl.PositionName);
+            var mapName = maps.Resolve(gl.PositionName);
             if (mapName == null) continue; // 解析不到中文名：整行丢弃（宁缺勿谜语）
             if (!groups.TryGetValue(gl.RandomGroupId, out var items)) continue;
             foreach (var id in items)
             {
                 if (!seenMaps.TryGetValue(id, out var seen)) seenMaps[id] = seen = new HashSet<string>();
                 if (!seen.Add(mapName)) continue; // 同物品同地图只留一行
-                Add(id, "拾取", $"{MapNames.PhasePrefix(mapName)}{mapName}·地图拾取"); // 阶段+地名在前（文案治理五轮）
+                Add(id, "拾取", $"{maps.PhasePrefix(mapName)}{mapName}·地图拾取"); // 阶段+地名在前（文案治理五轮）
+            }
+        }
+
+        foreach (var mp in src.Rows<MapPointRow>())
+        {
+            var mapName = Clean(mp.Name);
+            if (string.IsNullOrEmpty(mapName) || IsTest(mapName)) continue;
+            var phase = mp.IsUnlock ? "灾前 " : "野外探险 ";
+            foreach (var anchorId in mp.GroundLootAnchors)
+            {
+                if (!groundLoots.TryGetValue(anchorId, out var rgId) || !groups.TryGetValue(rgId, out var items)) continue;
+                foreach (var id in items)
+                {
+                    if (!seenMaps.TryGetValue(id, out var seen)) seenMaps[id] = seen = new HashSet<string>();
+                    if (!seen.Add(mapName)) continue;
+                    Add(id, "拾取", $"{phase}{mapName}·地图拾取");
+                }
+            }
+            if (mp.RiotChaosLootGroupId > 0 && groups.TryGetValue(mp.RiotChaosLootGroupId, out var riotItems))
+            {
+                foreach (var id in riotItems)
+                    Add(id, "拾取", $"{phase}{mapName}·骚乱搜刮获得");
             }
         }
     }

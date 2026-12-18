@@ -19,7 +19,7 @@ namespace SurvivalLog.CodexHint;
 [BepInPlugin("com.local.survivallog.codexhint", "图鉴解锁方案", Version)]
 public sealed class CodexHintPlugin : BasePlugin
 {
-    public const string Version = "1.0.0";
+    public const string Version = "1.1.0";
     internal static ManualLogSource Log;
     internal static ConfigEntry<bool> Enabled;
 
@@ -48,11 +48,20 @@ internal sealed class CodexTicker : MonoBehaviour
     public CodexTicker() { }
 
     private float _probe;
+    private float _selProbe;
 
     public void Update()
     {
         if (CodexHintPlugin.Enabled != null && !CodexHintPlugin.Enabled.Value) return;
-        _probe += Time.deltaTime;
+        var dt = Time.deltaTime;
+        _selProbe += dt;
+        _probe += dt;
+        if (_selProbe >= 0.05f)
+        {
+            _selProbe = 0f;
+            try { Rail.CodexRail.TickSelection(); }
+            catch (Exception e) { CodexHintPlugin.Log?.LogWarning($"[CodexHint] sel tick 异常: {e.Message}"); }
+        }
         if (_probe < 1f) return;
         _probe = 0f;
         try

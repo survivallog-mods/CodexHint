@@ -71,6 +71,14 @@ public static class RenovationDeriver
         }
         if (steps.Count == 0 && !string.IsNullOrEmpty(r.SourceText) && r.SourceText != "可在工作台制造")
             steps.Add(new UnlockStep("直出", r.SourceText));
+        foreach (var d in src.Rows<DlcRow>())
+        {
+            if (string.IsNullOrEmpty(d.Name) || d.Name.Contains("测试")) continue;
+            if (!d.RenovationStyleIds.Contains(sourceId)) continue;
+            var text = $"拥有 DLC「{d.Name}」领取";
+            if (!steps.Exists(s => s.Tag == "DLC" && s.Text == text))
+                steps.Add(new UnlockStep("DLC", text));
+        }
         return steps;
     }
 }
@@ -92,6 +100,127 @@ public static class PreyDeriver
             if (rat.PreyItemId == sourceId && !string.IsNullOrEmpty(rat.Name))
                 steps.Add(new("遭遇", $"地图随机遇到「{rat.Name}」"));
         }
+        return steps;
+    }
+}
+
+/// <summary>饲料（分类 8）：sourceId=itemId（Item.Category==23 && InCodex）。
+/// 优先读 Config_GlobalSetting["FeedMill_Recipe_<id>"].Params3，回退 FeedMillConfig.DefaultRecipes。</summary>
+public static class FeedDeriver
+{
+    private static readonly Dictionary<int, int[]> DefaultRecipes = new()
+    {
+        { 30070, new[] { 1, 5 } },
+        { 30071, new[] { 2, 5 } },
+        { 30072, new[] { 1, 6 } },
+        { 30073, new[] { 5 } },
+        { 30074, new[] { 5, 6 } },
+        { 30075, new[] { 5, 3 } },
+        { 30076, new[] { 5, 11 } },
+        { 30077, new[] { 1, 2 } },
+    };
+
+    private static readonly Dictionary<int, string> DefaultSubCategories = new()
+    {
+        { 1, "主食" }, { 2, "肉类" }, { 3, "蛋奶" }, { 4, "鱼" },
+        { 5, "蔬菜" }, { 6, "水果" }, { 7, "零食" }, { 8, "调味品" },
+        { 9, "软饮料" }, { 10, "酒" }, { 11, "菌菇" },
+    };
+
+    public static IReadOnlyList<UnlockStep> Derive(int sourceId, ITableSource src, ItemSourceIndex itemSrc)
+    {
+        var name = itemSrc.NameOf(sourceId);
+        if (string.IsNullOrEmpty(name)) return DishDeriver.Empty;
+
+        var subIds = ReadRecipe(sourceId, src);
+        var subNames = BuildSubCategoryMap(src);
+        var labels = subIds
+            .Select(id => subNames.TryGetValue(id, out var n) && !string.IsNullOrEmpty(n) ? n : "")
+            .Where(n => n != "")
+            .ToList();
+
+        var text = labels.Count > 0
+            ? $"用饲料研磨机研磨「{name}」：需{string.Join("、", labels)}（每类至少 1 份）"
+            : $"用饲料研磨机研磨「{name}」";
+        return new[] { new UnlockStep("研磨", text) };
+    }
+
+    private static List<int> ReadRecipe(int itemId, ITableSource src)
+    {
+        var key = "FeedMill_Recipe_" + itemId;
+        var gs = src.Rows<GlobalSettingRow>().FirstOrDefault(x => x.ID == key);
+        if (gs != null && !string.IsNullOrEmpty(gs.Params3))
+        {
+            var list = new List<int>();
+            foreach (var part in gs.Params3.Split(';'))
+            {
+                if (int.TryParse(part.Trim(), out var subId) && subId > 0 && !list.Contains(subId))
+                    list.Add(subId);
+            }
+            if (list.Count > 0) return list;
+        }
+        return DefaultRecipes.TryGetValue(itemId, out var def) ? def.ToList() : new List<int>();
+    }
+
+    private static Dictionary<int, string> BuildSubCategoryMap(ITableSource src)
+    {
+        var map = new Dictionary<int, string>(DefaultSubCategories);
+        foreach (var row in src.Rows<ItemSubCategoryRow>())
+            if (row.ID > 0 && !string.IsNullOrEmpty(row.Name)) map[row.ID] = row.Name;
+        return map;
+    }
+}
+
+/// <summary>调酒（分类 9）：sourceId=BartendRecipe.ID。配料份数 + 收尾方式 + 可选原料提示。</summary>
+public static class BartendDeriver
+{
+    private static readonly string[] FinishLabels = { "直饮", "加冰", "冰摇", "温热" };
+
+    public static IReadOnlyList<UnlockStep> Derive(int sourceId, ITableSource src, ItemSourceIndex itemSrc)
+    {
+        var r = src.Rows<BartendRecipeRow>().FirstOrDefault(x => x.ID == sourceId);
+        if (r == null || string.IsNullOrEmpty(r.Name) || r.Name.Contains("测试")) return DishDeriver.Empty;
+
+        var ings = new Dictionary<int, BartendIngredientRow>();
+        foreach (var ing in src.Rows<BartendIngredientRow>()) ings[ing.ID] = ing;
+
+        var parts = new List<string>();
+        var hints = new List<string>();
+        var seenHintIng = new HashSet<int>();
+
+        for (var i = 0; i < r.PartIds.Count; i++)
+        {
+            var pid = r.PartIds[i];
+            if (!ings.TryGetValue(pid, out var ing) || string.IsNullOrEmpty(ing.Name) || ing.Name.Contains("测试"))
+                continue;
+            var cnt = i < r.PartCounts.Count && r.PartCounts[i] > 0 ? r.PartCounts[i] : 1;
+            parts.Add($"{ing.Name} {cnt}份");
+
+            if (!seenHintIng.Add(pid)) continue;
+            var itemNames = new List<string>();
+            foreach (var itemId in ing.ItemIds)
+            {
+                var nm = itemSrc.NameOf(itemId);
+                if (nm == "" || nm.Contains("测试") || nm == ing.Name || itemNames.Contains(nm)) continue;
+                itemNames.Add(nm);
+            }
+            if (itemNames.Count > 0)
+            {
+                var shown = itemNames.Count <= 3
+                    ? string.Join("、", itemNames)
+                    : string.Join("、", itemNames.Take(3)) + "等";
+                hints.Add($"{ing.Name}：{shown}");
+            }
+        }
+
+        var finishText = r.Finish >= 0 && r.Finish < FinishLabels.Length ? FinishLabels[r.Finish] : "调制";
+        var mainText = parts.Count > 0
+            ? $"在调酒台调制「{r.Name}」：{string.Join(" + ", parts)}（{finishText}）"
+            : $"在调酒台调制「{r.Name}」（{finishText}）";
+
+        var steps = new List<UnlockStep> { new("调酒", mainText) };
+        if (hints.Count > 0)
+            steps.Add(new("调酒", $"可用原料：{string.Join("；", hints)}"));
         return steps;
     }
 }

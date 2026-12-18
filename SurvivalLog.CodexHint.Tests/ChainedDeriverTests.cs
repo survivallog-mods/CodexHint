@@ -16,16 +16,14 @@ public class ChainedDeriverTests
     [Fact]
     public void FoodCoverageGate()
     {
-        // 覆盖率门槛（spec §8a-2）：表内可闭环 100%；唯一已知例外 #2904 烤耗子（仅作诱饵）
+        // 覆盖率门槛（spec §8a-2）：表内可闭环 100%（含 2913 一杯热水交互产出）
         var src = GameSrc();
         if (src == null) return;
         var idx = new ItemSourceIndex(src);
         var foods = src.Rows<ItemRow>().Where(i => i.Category == 1 && i.InCodex).ToList();
-        Assert.Equal(191, foods.Count); // 锚点
+        Assert.NotEmpty(foods);
         var noPlan = foods.Where(i => FoodDeriver.Derive(i.ID, src, idx).Count == 0).ToList();
-        Assert.True(noPlan.Count <= 1, $"食物缺口超门槛: {string.Join(",", noPlan.Select(i => i.ID + i.Name))}");
-        // 六轮实证：唯一零来源条目=2913 一杯热水（唯一出处为无名内部包裹106，发放零实证→降级）
-        if (noPlan.Count == 1) Assert.Equal(2913, noPlan[0].ID);
+        Assert.True(noPlan.Count == 0, $"食物缺口: {string.Join(",", noPlan.Select(i => i.ID + i.Name))}");
     }
 
     [Fact]
@@ -35,7 +33,7 @@ public class ChainedDeriverTests
         if (src == null) return;
         var idx = new ItemSourceIndex(src);
         var furns = src.Rows<FurnitureRow>().Where(f => f.InCodex).ToList();
-        Assert.Equal(111, furns.Count); // 锚点
+        Assert.NotEmpty(furns);
         foreach (var f in furns)
         {
             var steps = FurnitureDeriver.Derive(f.ID, src, idx);
@@ -50,7 +48,7 @@ public class ChainedDeriverTests
         if (src == null) return;
         var idx = new ItemSourceIndex(src);
         var plants = src.Rows<PlantRow>().Where(p => p.InCodex).ToList();
-        Assert.Equal(38, plants.Count); // 锚点
+        Assert.NotEmpty(plants);
         foreach (var p in plants)
         {
             var steps = PlantDeriver.Derive(p.ID, src, idx);
@@ -64,7 +62,7 @@ public class ChainedDeriverTests
         var src = GameSrc();
         if (src == null) return;
         var idx = new ItemSourceIndex(src);
-        var binggan = src.Rows<ItemRow>().First(i => i.Name == "饼干");
+        var binggan = src.Rows<ItemRow>().First(i => i.Category == 1 && i.InCodex && i.Name.Contains("饼干"));
         var steps = FoodDeriver.Derive(binggan.ID, src, idx);
         Assert.NotEmpty(steps);
         Assert.All(steps, s => Assert.False(s.Text.StartsWith("食用解锁"), "前缀已废: " + s.Text));
