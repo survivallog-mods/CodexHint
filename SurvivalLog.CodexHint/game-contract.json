@@ -1,0 +1,52 @@
+{
+  "contractSpec": 1,
+  "verifiedGamekb": "",
+  "tables": [
+    { "table": "Config_Action", "cols": ["ID", "EffectConfigID"] },
+    { "table": "Config_AidCommission", "cols": ["RewardItemIds"] },
+    { "table": "Config_BartendIngredient", "cols": ["ID", "Kind", "Name", "Name_Local", "ItemIds"] },
+    { "table": "Config_BartendRecipe", "cols": ["ID", "Name", "Name_Local", "BaseId", "PartIds", "PartCounts", "Finish", "ProductIds", "Desc", "Desc_Local"] },
+    { "table": "Config_BrewRecipe", "cols": ["ID", "ProductItemId", "GroupA", "GroupB", "RequireBoth", "Desc", "Desc_Local"] },
+    { "table": "Config_CookingRecipe", "cols": ["ID", "RecipeName_Local", "SpecificItems", "PerfectItemID", "GoodItemID", "NormalItemID", "FailItemID", "MinLevel", "craft_level"] },
+    { "table": "Config_Dlc", "cols": ["ID", "Name", "Name_Local", "FurnitureIds", "RenovationStyleIds", "ItemIds"] },
+    { "table": "Config_Effect", "cols": ["ID", "ItemGetEnd"] },
+    { "table": "Config_Event", "cols": ["ID", "Name_Local", "StartRewardSetId", "RewardSetId", "ExpiredRewardSetId"] },
+    { "table": "Config_Furniture", "cols": ["ID", "Name_Local", "InCodex", "ShopPage", "FurnitureFunc", "RotProductOverride", "LootRandomGroupId", "LootRandomGroupId_P1", "LootRandomGroupId_P2", "LootRandomGroupId_P3", "LootRandomGroupId_P4"] },
+    { "table": "Config_FurnitureFunc", "cols": ["ID", "BtnName", "BtnName_Local", "ActionIds"] },
+    { "table": "Config_GlobalSetting", "cols": ["ID", "Params1", "Params3"], "keys": ["PlantPest_BugDropItem", "CatEpisode_LootGroup", "Compost_TierProducts"], "watch": ["schema", "rowSemantics"] },
+    { "table": "Config_GroundLoot", "cols": ["ID", "RandomGroupId", "PositionName"] },
+    { "table": "Config_GuidanceFurniture", "cols": ["FurnitureId", "MapPointID", "ShopID", "BuildShopID", "PackageID"] },
+    { "table": "Config_GuidanceNpc", "cols": ["MapPointID", "ShopID"] },
+    { "table": "Config_Husbandry", "cols": ["ID", "Note", "ItemIds", "CorpseIds", "BabyItemId", "BabyItemIds", "BabyCorpseIds", "EggItemId", "OffspringItemId"] },
+    { "table": "Config_Item", "cols": ["ID", "ItemName_Local", "Category", "InCodex", "Prey_Rarity", "Plant", "TargetFurnitureID", "CutProductId", "It_Rot_Product_Id"] },
+    { "table": "Config_ItemSubCategory", "cols": ["ID", "Name", "Name_Local"] },
+    { "table": "Config_LogisticsShop", "cols": ["ID", "Source", "GroupName", "GroupName_Local", "ItemId"] },
+    { "table": "Config_MapPoint", "cols": ["ID", "PositionName", "Name_Local", "IsUnlock", "GroundLootAnchors", "PetDigAnchors", "RiotChaosLootGroupId"] },
+    { "table": "Config_Package", "cols": ["ID", "PackageName_Local", "ItemIdList", "RandomID"] },
+    { "table": "Config_Pet", "cols": ["ID", "Name", "Name_Local", "Species", "ExploreDigRareGroup"] },
+    { "table": "Config_PetFood", "cols": ["ID", "Species", "ItemIds", "OutputItemId"] },
+    { "table": "Config_Plant", "cols": ["ID", "Name_Local", "InCodex", "Gain", "Perfect_Gain", "Gain_Seed", "WitheredGain"] },
+    { "table": "Config_ProductionList", "cols": ["ID", "ShopName_Local", "MaterialList", "ProductID", "perfect_item_id", "FailedID", "craft_level", "InCodex"] },
+    { "table": "Config_RandomGroup", "cols": ["ID", "IdList"] },
+    { "table": "Config_RenovationStyle", "cols": ["ID", "SourceText_Local", "ItemId"] },
+    { "table": "Config_RewardSet", "cols": ["ID", "ItemChange", "ItemPackage", "RandomGroupId"] },
+    { "table": "Config_SMS", "cols": ["ContactId", "ShelfShopId"] },
+    { "table": "Config_SMSSender", "cols": ["ContactId", "DisplayName_Local"] },
+    { "table": "Config_SceneRat", "cols": ["SceneRatName_Local", "PreyItemId"] },
+    { "table": "Config_Shop", "cols": ["ID", "ShopName_Local", "ItemIdList", "RandomID"] },
+    { "table": "Config_ShopFurniture", "cols": ["ID", "ShopName", "ShopName_Local", "ItemIdList", "RandomID"] },
+    { "table": "Config_StrangerStock", "cols": ["ID", "ItemIdList"] },
+    { "table": "Config_TowerDevice", "cols": ["ID", "UpgradeToId", "UpgradeMaterials"] },
+    { "table": "Config_Trap", "cols": ["ID", "Name_Local", "Prey_Id"] }
+  ],
+  "webui": {
+    "pages": [
+      { "dir": "Root", "mode": "inject", "anchors": ["id=\"iframe-container\""], "risk": "codexhint.page.js 在 Root 遍历 #iframe-container 查找图鉴 iframe" },
+      { "dir": "Codex", "mode": "inject", "anchors": [".codex-root", ".detail-content", ".detail-locked-hint", ".detail-name", ".entry", ".tab-item"], "risk": "在未解锁详情页 .detail-locked-hint 后插入解锁方案并监听条目/页签点击清空" }
+    ]
+  },
+  "chains": [
+    "ConfigManager 36 张配置表 -> GameTableSource -> UnlockPlanBuilder -> CodexData.PlanJson",
+    "State_Web_Codex(CurrentTab/TabList/SelectedSourceId/EntryList) -> CodexRail.TickSelection -> __CODEXHINT__.setSelection"
+  ]
+}
