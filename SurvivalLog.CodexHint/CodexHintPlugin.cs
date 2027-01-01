@@ -16,10 +16,11 @@ namespace SurvivalLog.CodexHint;
 /// 只读不改：不解锁条目、不写存档、不修改游戏文件；General.Enabled=false 停推送停注入
 /// （已渲染面板随图鉴重开清除，遵循 CERail 口径）。
 /// </summary>
-[BepInPlugin("com.local.survivallog.codexhint", "图鉴解锁方案", Version)]
+[BepInPlugin(Guid, "图鉴解锁方案", Version)]
 public sealed class CodexHintPlugin : BasePlugin
 {
-    public const string Version = "1.1.0";
+    public const string Guid = "com.local.survivallog.codexhint";
+    public const string Version = "1.1.1";
     internal static ManualLogSource Log;
     internal static ConfigEntry<bool> Enabled;
 
@@ -32,6 +33,7 @@ public sealed class CodexHintPlugin : BasePlugin
             Log.LogInfo("CodexHint loaded (enabled=false，跳过挂载)");
             return;
         }
+        Rail.CodexBridge.Install();
         if (!ClassInjector.IsTypeRegisteredInIl2Cpp<CodexTicker>())
             ClassInjector.RegisterTypeInIl2Cpp<CodexTicker>();
         var go = new GameObject("CodexHint.Ticker");
@@ -53,7 +55,7 @@ internal sealed class CodexTicker : MonoBehaviour
     public void Update()
     {
         if (CodexHintPlugin.Enabled != null && !CodexHintPlugin.Enabled.Value) return;
-        var dt = Time.deltaTime;
+        var dt = Time.unscaledDeltaTime;
         _selProbe += dt;
         _probe += dt;
         if (_selProbe >= 0.05f)

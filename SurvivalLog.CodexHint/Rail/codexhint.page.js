@@ -15,6 +15,17 @@
     if (++CH.errCount > 20) { CH.stopped = true; }
   }
 
+  function postBridge(msg) {
+    if (!window.__CH_BRIDGE__) return false;
+    try {
+      if (window.vuplex && window.vuplex.postMessage) {
+        window.vuplex.postMessage('__CODEXHINT__:' + msg);
+        return true;
+      }
+    } catch (e) { }
+    return false;
+  }
+
   function codexDoc() {
     try {
       var root = document.getElementById('iframe-container');
@@ -131,6 +142,7 @@
   CH.setData = function (jsonStr) {
     try {
       CH.data = JSON.parse(jsonStr);
+      postBridge('data_ok');
       console.log('[CodexHint] setData: ' + jsonStr.length + 'B plans=' +
         Object.keys(CH.data.plans || {}).length + ' degraded=' + (CH.data.degraded || []).length);
       render();
@@ -144,7 +156,14 @@
     } catch (e) { console.log('[CodexHint] setSelection error: ' + e); fail(e); }
   };
   CH.probe = function () { return CH.stopped ? 'stopped' : 'ok'; };
+  CH._notifyReady = function () {
+    postBridge('ready');
+    if (CH.data) postBridge('data_ok');
+  };
 
   window.__CODEXHINT__ = CH;
+  window.addEventListener('vuplexready', function () {
+    if (window.__CH_BRIDGE__) CH._notifyReady();
+  });
   setInterval(function () { try { render(); } catch (e) { fail(e); } }, 1000);
 })();

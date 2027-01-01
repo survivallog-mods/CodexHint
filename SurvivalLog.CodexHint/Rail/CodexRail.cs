@@ -1,36 +1,49 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using Il2CppInterop.Runtime;
 using SurvivalLog.CodexHint.Game;
+using UnityEngine;
 
 namespace SurvivalLog.CodexHint.Rail;
 
-/// <summary>WebView 通道（RailUi 模式移植）：Root 帧 bootstrap 幂等注入 + 探活 +
-/// plan 全量推送 + 选中态推送。全部 ExecuteJavaScript 走带回调重载
-/// （v1.8.10 CERail 铁证：单参重载本机 Vuplex/Il2Cpp 组合下静默丢弃）。
-/// 选中态：GetStateByUI(Il2CppType.From(typeof(WebUI_Codex))) → State_Web_Codex
-/// （RailCommands.cs 同款姿势；字符串 Type.GetType 实测拿不到类型——首版全空根因）。</summary>
+/// <summary>WebView 通道（主动通知桥模式）：Root 帧 bootstrap 幂等注入 + vuplex.postMessage
+/// 握手/数据送达回执 + plan 全量推送 + 选中态推送。全部 C#→JS ExecuteJavaScript 显式走双参传 null
+/// （type 15），彻底消除 type 16 并发竞争。
+/// 选中态：GetStateByUI(Il2CppType.From(typeof(WebUI_Codex))) → State_Web_Codex。</summary>
 internal static class CodexRail
 {
+    private const float PlanRetryCooldownSec = 3f;
+    private static readonly ConcurrentQueue<string> _bridgeInbox = new();
+    private static IntPtr _lastWebPtr;
     private static string _bootstrap;
-    private static bool _alive;          // 探活确认（WebView 重建复位重注）
-    private static bool _planPushed;     // 本次存活期 plan 已推
+    private static string _setDataJs;
+    private static bool _alive;          // 握手/探活确认（WebView 重建或 Root 重载复位重注）
+    private static bool _planPushed;     // 本次存活期 plan 已确认送达
+    private static float _lastPlanPushAt = -10f;
     private static string _lastSel = ""; // 上次选中键（变化才推）
     private static bool _selLogged;      // 选中态通道就绪日志（一次）
     private static readonly HashSet<string> _warned = new();
-    private static Il2CppSystem.Action<string> _ackCb;   // 空回执（纪律：带回调）
-    private static Il2CppSystem.Action<string> _probeCb; // 探活回执
+    private static Il2CppSystem.Action<string> _probeCb; // 降级探活回执
     private static bool _consoleHooked;
     private static readonly HashSet<string> _consoleSeen = new();
 
-    /// <summary>0.05s 轮询选中态：确保点击未解锁条目立即推送，不干等 1s 周期。</summary>
+    internal static void EnqueueBridgeMessage(string msg)
+    {
+        if (!string.IsNullOrEmpty(msg)) _bridgeInbox.Enqueue(msg);
+    }
+
+    /// <summary>0.05s 轮询选中态与桥回收：确保点击未解锁条目及握手回执立即生效，不干等 1s 周期。</summary>
     public static void TickSelection()
     {
         try
         {
-            if (!CodexData.IsBuilt || !_alive || !_planPushed) return;
             var web = GetWebView();
-            if (web != null) PushSelectionIfChanged(web);
+            CheckWebViewLifecycle(web);
+            DrainBridgeInbox();
+            if (!CodexData.IsBuilt || web == null || !_alive) return;
+            if (!_planPushed) TryPushPlan(web);
+            if (_planPushed) PushSelectionIfChanged(web);
         }
         catch (Exception e)
         {
@@ -43,27 +56,85 @@ internal static class CodexRail
     {
         try
         {
-            if (!CodexData.IsBuilt) return;
             var web = GetWebView();
-            if (web == null) return;
+            CheckWebViewLifecycle(web);
+            DrainBridgeInbox();
+            if (!CodexData.IsBuilt || web == null) return;
 
             HookConsole(web);
             InjectBootstrap(web);
-            Probe(web);
+            if (!CodexBridge.Installed) Probe(web);
             if (!_alive) return;
 
-            if (!_planPushed)
-            {
-                Exec(web, "window.__CODEXHINT__.setData(" + JsStr(CodexData.PlanJson) + ")");
-                _planPushed = true;
-                CodexHintPlugin.Log?.LogInfo("[CodexHint] plan 已推送 WebView");
-            }
-            PushSelectionIfChanged(web);
+            TryPushPlan(web);
+            if (_planPushed) PushSelectionIfChanged(web);
         }
         catch (Exception e)
         {
             WarnOnce("tick", "rail tick: " + e.Message);
         }
+    }
+
+    private static void CheckWebViewLifecycle(Vuplex.WebView.IWebView web)
+    {
+        IntPtr ptr = web != null ? web.Pointer : IntPtr.Zero;
+        if (ptr == _lastWebPtr) return;
+        _lastWebPtr = ptr;
+        _consoleHooked = false;
+        _alive = false;
+        _planPushed = false;
+        _lastSel = "";
+        _lastPlanPushAt = -10f;
+    }
+
+    private static void DrainBridgeInbox()
+    {
+        while (_bridgeInbox.TryDequeue(out var msg))
+        {
+            if (msg == "reload")
+            {
+                // Root 重载发生在同一 WebView 实例内，保留 _consoleHooked 避免重复订阅控制台事件
+                _alive = false;
+                _planPushed = false;
+                _lastSel = "";
+                _lastPlanPushAt = -10f;
+                continue;
+            }
+            if (msg == "ready")
+            {
+                if (!_alive)
+                    CodexHintPlugin.Log?.LogInfo("[CodexHint] bootstrap 主动握手确认（__CODEXHINT__ 就绪）");
+                _alive = true;
+                continue;
+            }
+            if (msg == "data_ok")
+            {
+                if (!_planPushed)
+                {
+                    _planPushed = true;
+                    _lastSel = "";
+                    CodexHintPlugin.Log?.LogInfo("[CodexHint] plan 已确认送达 WebView (data_ok)");
+                }
+            }
+        }
+    }
+
+    private static void TryPushPlan(Vuplex.WebView.IWebView web)
+    {
+        if (_planPushed || !_alive || !CodexData.IsBuilt) return;
+        _setDataJs ??= "window.__CODEXHINT__&&window.__CODEXHINT__.setData(" + JsStr(CodexData.PlanJson) + ")";
+        if (CodexBridge.Installed)
+        {
+            float now = Time.unscaledTime;
+            if (now - _lastPlanPushAt < PlanRetryCooldownSec) return;
+            _lastPlanPushAt = now;
+            Exec(web, _setDataJs);
+            return;
+        }
+
+        Exec(web, _setDataJs);
+        _planPushed = true;
+        CodexHintPlugin.Log?.LogInfo("[CodexHint] plan 已推送 WebView");
     }
 
     internal static Vuplex.WebView.IWebView GetWebView()
@@ -81,10 +152,15 @@ internal static class CodexRail
 
     private static void InjectBootstrap(Vuplex.WebView.IWebView web)
     {
-        if (_alive) return; // 存活期不重注（探活失败才复位重注）
-        _bootstrap ??= "window.__CODEXHINT__||(function(){" +
-            ReadResource("SurvivalLog.CodexHint.Rail.codexhint.page.js") + "})()";
-        Exec(web, _bootstrap);
+        if (_alive) return; // 存活期不重注（WebView 重建或 Root 重载才复位重注）
+        _bootstrap ??= ReadResource("SurvivalLog.CodexHint.Rail.codexhint.page.js");
+        if (string.IsNullOrEmpty(_bootstrap)) return;
+        if (CodexBridge.Installed)
+        {
+            Exec(web, "window.__CH_BRIDGE__=1;if(!window.__CODEXHINT__){" + _bootstrap + "}if(window.__CODEXHINT__){window.__CODEXHINT__.errCount=0;window.__CODEXHINT__.stopped=false;if(window.__CODEXHINT__._notifyReady)window.__CODEXHINT__._notifyReady();}");
+            return;
+        }
+        Exec(web, "if(!window.__CODEXHINT__){" + _bootstrap + "}if(window.__CODEXHINT__){window.__CODEXHINT__.errCount=0;window.__CODEXHINT__.stopped=false;}");
     }
 
     private static void Probe(Vuplex.WebView.IWebView web)
@@ -221,9 +297,9 @@ internal static class CodexRail
 
     private static void Exec(Vuplex.WebView.IWebView web, string js)
     {
-        if (_ackCb == null)
-            _ackCb = DelegateSupport.ConvertDelegate<Il2CppSystem.Action<string>>(new Action<string>(_ => { }));
-        web.ExecuteJavaScript(js, _ackCb);
+        if (web == null) return;
+        try { web.ExecuteJavaScript(js, null); }
+        catch (Exception e) { WarnOnce("exec", "ExecuteJavaScript 异常: " + e.Message); }
     }
 
     private static string ReadResource(string name)
